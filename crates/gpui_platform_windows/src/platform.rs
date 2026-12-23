@@ -870,7 +870,8 @@ impl Platform for WindowsPlatform {
         self.foreground_executor
             .background_executor()
             .spawn(async move {
-                open_target(&path)
+                shell_path(&path)
+                    .and_then(open_target)
                     .with_context(|| format!("Opening {} with system", path.display()))
                     .log_err();
             })
@@ -2613,6 +2614,54 @@ mod tests {
             })
             .collect();
         assert!(failed.is_empty(), "{failed:#?}");
+        Ok(())
+    }
+
+    #[test]
+    fn open_with_system_accepts_a_relative_path_with_forward_slashes() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use gpui::Platform as _;
+        use gpui_util::ResultExt as _;
+        use std::{
+            path::{Component, PathBuf},
+            time::{Duration, Instant},
+        };
+
+        let platform = super::WindowsPlatform::new(true)?;
+        // The build directory is on the same drive as the package directory that tests run in.
+        let executable = std::env::current_exe()?;
+        let folder = executable
+            .parent()
+            .context("the test has no folder")?
+            .join(format!("gpui-open-{}", std::process::id()));
+        std::fs::create_dir(&folder)?;
+        let _cleanup = gpui_util::defer(|| {
+            std::fs::remove_dir_all(&folder).log_err();
+        });
+        std::fs::write(folder.join("open.cmd"), "@type nul > \"%~dp0opened\"\r\n")?;
+
+        let depth = std::env::current_dir()?
+            .components()
+            .filter(|component| matches!(component, Component::Normal(_)))
+            .count();
+        let from_root = folder
+            .components()
+            .filter(|component| matches!(component, Component::Normal(_)))
+            .collect::<PathBuf>();
+        let relative = format!(
+            "{}{}/open.cmd",
+            "../".repeat(depth),
+            from_root.display().to_string().replace('\\', "/")
+        );
+        assert!(std::fs::exists(&relative)?, "{relative}");
+        platform.open_with_system(relative.as_ref());
+
+        let opened = folder.join("opened");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !opened.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(opened.exists(), "the file was not opened");
         Ok(())
     }
 
