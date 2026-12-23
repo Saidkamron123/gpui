@@ -79,7 +79,7 @@ impl PlatformKeyboardMapper for WindowsKeyboardMapper {
 
         keystroke.key = if shift {
             let Some(shifted_key) = self.vkey_to_shifted.get(&vkey).cloned() else {
-                // Shift types nothing with this key, so a key press keeps it as a modifier.
+                // Shift types nothing else with this key, so a key press keeps it as a modifier.
                 keystroke.key = key;
                 keystroke.modifiers.shift = true;
                 return KeybindingKeystroke::from_keystroke(keystroke);
@@ -134,7 +134,10 @@ impl WindowsKeyboardMapper {
             if name != key {
                 aliases.push((name.clone(), binding));
             }
-            key_to_vkey.insert(key, binding);
+            // A key that types the character without shift wins over one that needs shift.
+            if !shifted || key_to_vkey.get(&key).is_none_or(|(_, shifted)| *shifted) {
+                key_to_vkey.insert(key, binding);
+            }
             name
         };
         for vkey in CANDIDATE_VKEYS {
@@ -145,7 +148,9 @@ impl WindowsKeyboardMapper {
             if scan_code == 0 {
                 continue;
             }
-            if let Some(key) = get_layout_shifted_key(*vkey, scan_code) {
+            if let Some(key) = get_layout_shifted_key(*vkey, scan_code)
+                && get_layout_key(*vkey).as_ref() != Some(&key)
+            {
                 vkey_to_shifted.insert(vkey.0, register(key, *vkey, true));
             }
         }
@@ -344,14 +349,16 @@ fn get_keystroke_key(
     scan_code: u32,
     modifiers: &mut Modifiers,
 ) -> Option<String> {
+    let key = get_key_from_vkey(vkey);
     if modifiers.shift
         && need_to_convert_to_shifted_key(vkey)
-        && let Some(key) = get_shifted_key(vkey, scan_code)
+        && let Some(shifted_key) = get_shifted_key(vkey, scan_code)
+        && key.as_ref() != Some(&shifted_key)
     {
         modifiers.shift = false;
-        return Some(key);
+        return Some(shifted_key);
     }
-    get_key_from_vkey(vkey)
+    key
 }
 
 fn get_key_from_vkey(vkey: VIRTUAL_KEY) -> Option<String> {
@@ -656,6 +663,40 @@ mod tests {
         let shifted = press(Modifiers::control_shift()).expect("the key press is lost");
         assert!(shifted.should_match(&mapped));
         assert_eq!(*mapped.modifiers(), Modifiers::control_shift());
+    }
+
+    #[test]
+    fn shift_with_a_key_that_types_the_same_character() {
+        // On the Canadian French layout, the period key types `.` with and without shift.
+        activate_layout(w!("00001009"));
+        let mapper = WindowsKeyboardMapper::new();
+        let plain = press(VK_OEM_PERIOD, Modifiers::control());
+        let shifted = press(VK_OEM_PERIOD, Modifiers::control_shift());
+        assert_eq!(plain.key, ".");
+
+        for use_key_equivalents in [false, true] {
+            let map = |binding| mapper.map_key_equivalent(binding, use_key_equivalents);
+            let plain_binding = map(Keystroke::parse("ctrl-.").unwrap());
+            let shifted_binding = map(Keystroke::parse("ctrl-shift-.").unwrap());
+
+            assert!(plain.should_match(&plain_binding));
+            assert!(!shifted.should_match(&plain_binding));
+            assert!(shifted.should_match(&shifted_binding));
+            assert!(!plain.should_match(&shifted_binding));
+            assert_eq!(*plain_binding.modifiers(), Modifiers::control());
+            assert_eq!(*shifted_binding.modifiers(), Modifiers::control_shift());
+        }
+    }
+
+    #[test]
+    fn a_character_typed_without_shift_is_preferred_to_another_key_with_shift() {
+        // On the Icelandic layout, `'` has its own key and is also shift and the `´` key.
+        activate_layout(w!("0000040f"));
+        let mapped = WindowsKeyboardMapper::new()
+            .map_key_equivalent(Keystroke::parse("ctrl-'").unwrap(), false);
+        assert_eq!(mapped.key(), "'");
+        assert_eq!(*mapped.modifiers(), Modifiers::control());
+        assert!(press(VK_OEM_1, Modifiers::control()).should_match(&mapped));
     }
 
     #[test]
