@@ -1194,16 +1194,11 @@ fn assert_pixel(image: &gpui::BgraImage, x: usize, y: usize, expected: [u8; 4]) 
 }
 
 #[test]
-fn renderers_say_whether_they_draw_backdrop_effects() -> Result<()> {
-    assert_eq!(
-        headless_renderer()?.supports_backdrop_effects(),
-        !cfg!(target_os = "windows")
-    );
+fn renderers_draw_backdrop_effects() -> Result<()> {
+    assert!(headless_renderer()?.supports_backdrop_effects());
     Ok(())
 }
 
-/// Backdrop effects, which the Direct3D renderer doesn't draw yet.
-#[cfg(not(target_os = "windows"))]
 mod backdrop_effects {
     use super::*;
     use gpui::{BackdropEffect, PaintCustom, test_effects};

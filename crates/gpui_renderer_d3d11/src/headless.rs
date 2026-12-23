@@ -86,7 +86,7 @@ impl gpui::PlatformHeadlessRenderer for D3D11HeadlessRenderer {
     }
 
     fn supports_backdrop_effects(&self) -> bool {
-        false
+        self.renderer.supports_backdrop_effects()
     }
 
     fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
@@ -912,10 +912,17 @@ mod tests {
         let mut renderer = D3D11HeadlessRenderer::new()?.renderer;
         renderer.try_resize(device_size(128, 128))?;
         let tile = insert_image(&renderer, &image_key(1), [40, 90, 200, 255])?;
-        let mut scenes = gpui::ChangingScene::new(0x5eed, tile);
-        for frame in 0..200 {
-            let (partial, full) = partial_and_full(&mut renderer, &scenes.next_frame())?;
-            assert!(partial == full, "frame {frame} differs");
+        for (name, mut scenes) in [
+            ("plain", gpui::ChangingScene::new(0x5eed, tile)),
+            (
+                "with effects",
+                gpui::ChangingScene::new(0x5eed, tile).with_effects(),
+            ),
+        ] {
+            for frame in 0..200 {
+                let (partial, full) = partial_and_full(&mut renderer, &scenes.next_frame())?;
+                assert!(partial == full, "frame {frame} {name} differs");
+            }
         }
         Ok(())
     }
